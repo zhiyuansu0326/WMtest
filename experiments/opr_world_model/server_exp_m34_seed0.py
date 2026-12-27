@@ -23,8 +23,12 @@ import numpy as np
 from scipy.stats import spearmanr
 import torch
 
-SSD = Path("/home/weizhixin/ssd")
-COMP_CODE = SSD / "official_comparison_launch_20261108T092500Z/code"
+import os
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DP_REPO_DIR = REPO_ROOT / "experiments/damped_pendulum"
+SSD = Path(os.environ.get("OPR_SSD_ROOT", "/home/weizhixin/ssd"))
+COMP_CODE = DP_REPO_DIR if (DP_REPO_DIR / "dpbench").exists() else (SSD / "official_comparison_launch_20261108T092500Z/code")
 if str(COMP_CODE) not in sys.path:
     sys.path.insert(0, str(COMP_CODE))
 
@@ -46,6 +50,7 @@ from long_opr_backbone import (  # noqa: E402
 )
 from opr_models import (  # noqa: E402
     DenoisingManifoldProjector,
+    apply_damping_gate,
     centered_velocity_5pt,
     estimate_riemannian_history_damping,
     gate_damping_by_se,
@@ -211,11 +216,11 @@ def evaluate_m34_arm(
     encoded_cohorts: dict[str, torch.Tensor],
     device: torch.device,
     start_mode: str = "centered_f18",      # {"old_initial_qp", "centered_f18", "centered_f18_kfit"}
-    damping_mode_eval: str = "ols3_se",    # {"none", "ols2", "ols3", "ols3_se", "ols3_se1.0", "ols3_trunc_norm"}
+    damping_mode_eval: str = "ols3_se",    # {"none", "ols2", "ols3", "ols3_se", "ols3_se1.0", "ols3_trunc_norm", "ols3_soft", "ols3_garrote", "ols3_ar1_se", "ols3_ar1_soft", "ols3_ar1_garrote"}
     z_thresh: float = 2.0,
     n_substeps: int = 2,
     n_fp_iters: int = 6,
-    transverse_mode: str = "jacobian_proj",  # {"legacy_diss", "conserve_e", "hybrid_diss", "jacobian_proj", "off"}
+    transverse_mode: str = "jacobian_proj",  # {"legacy_diss", "conserve_e", "hybrid_diss", "jacobian_proj", "baumgarte", "off"}
     tau_v_rel: float = 0.05,
     beta_perp_override: float | None = None,
     transverse_position_proj: bool = False,
@@ -223,10 +228,15 @@ def evaluate_m34_arm(
     position_projector_override=None,
     velocity_tangent_override=None,
     deriv_order: int = 4,
+    max_eval_horizon: int = 320,
 ) -> dict[str, Any]:
     assert start_mode in ("old_initial_qp", "centered_f18", "centered_f18_kfit")
-    assert damping_mode_eval in ("none", "ols2", "ols3", "ols3_se", "ols3_se1.0", "ols3_trunc_norm")
-    assert transverse_mode in ("legacy_diss", "conserve_e", "hybrid_diss", "jacobian_proj", "off")
+    valid_damping_modes = (
+        "none", "ols2", "ols3", "ols3_se", "ols3_se1.0", "ols3_trunc_norm",
+        "ols3_soft", "ols3_garrote", "ols3_ar1_se", "ols3_ar1_soft", "ols3_ar1_garrote",
+    )
+    assert damping_mode_eval in valid_damping_modes, f"Unsupported damping_mode_eval={damping_mode_eval}"
+    assert transverse_mode in ("legacy_diss", "conserve_e", "hybrid_diss", "jacobian_proj", "baumgarte", "off")
 
     model.eval()
     opr64 = copy.deepcopy(model.opr).double().eval()
@@ -235,6 +245,8 @@ def evaluate_m34_arm(
     opr64.position_projector_override = position_projector_override
     opr64.velocity_tangent_override = velocity_tangent_override
     opr64.transverse_jacobian_proj = False
+    if transverse_mode != "baumgarte":
+        opr64.transverse_baumgarte = False
     if transverse_mode == "off":
         opr64.transverse_enabled = False
         opr64.beta_perp = 0.0
@@ -261,7 +273,14 @@ def evaluate_m34_arm(
         opr64.transverse_jacobian_proj = True
         opr64.transverse_conserve_energy = False
         opr64.tau_v_rel = 0.0
-    if beta_perp_override is not None and transverse_mode not in ("off", "jacobian_proj"):
+    elif transverse_mode == "baumgarte":
+        opr64.transverse_enabled = True
+        opr64.transverse_baumgarte = True
+        opr64.transverse_conserve_energy = False
+        opr64.tau_v_rel = 0.0
+        if not hasattr(opr64, "theta_alpha_arc"):
+            opr64.enable_baumgarte(alpha_arc=1.0, learn_rates=False)
+    if beta_perp_override is not None and transverse_mode not in ("off", "jacobian_proj", "baumgarte"):
         opr64.beta_perp = float(beta_perp_override)
     if kappa_override is not None:
         opr64.kappa = float(kappa_override)
@@ -273,7 +292,7 @@ def evaluate_m34_arm(
     for cname, samp in cohorts.items():
         z_full = encoded_cohorts[cname]
         N = len(samp.rows)
-        H_max = 320
+        H_max = min(int(max_eval_horizon), samp.states.shape[1] - HISTORY)
         truth = samp.states[:, HISTORY - 1 : HISTORY - 1 + H_max + 1]
         zh = z_full[:, :HISTORY].to(device)
         qn_hist = (zh / s_coord).double()
@@ -281,6 +300,7 @@ def evaluate_m34_arm(
 
         # 1. Estimate damping via M1 ledger (in float64 for cleanliness)
         force_2p = damping_mode_eval == "ols2"
+        use_ar1 = "_ar1_" in damping_mode_eval
         gam_raw, lam_t, se_t, info = estimate_riemannian_history_damping(
             opr64,
             qn_hist,
@@ -289,13 +309,18 @@ def evaluate_m34_arm(
             cond_max=30.0,
             force_2param=force_2p,
             return_info=True,
+            ar1_se=use_ar1,
         )
         if damping_mode_eval == "none":
             gam_port = torch.zeros_like(gam_raw)
-        elif damping_mode_eval == "ols3_se":
+        elif damping_mode_eval in ("ols3_se", "ols3_ar1_se"):
             gam_port = gate_damping_by_se(gam_raw, se_t, z_thresh=z_thresh)
         elif damping_mode_eval == "ols3_se1.0":
             gam_port = gate_damping_by_se(gam_raw, se_t, z_thresh=1.0)
+        elif damping_mode_eval in ("ols3_soft", "ols3_ar1_soft"):
+            gam_port = apply_damping_gate(gam_raw, se_t, mode=f"soft{float(z_thresh)}")
+        elif damping_mode_eval in ("ols3_garrote", "ols3_ar1_garrote"):
+            gam_port = apply_damping_gate(gam_raw, se_t, mode=f"garrote{float(z_thresh)}")
         elif damping_mode_eval == "ols3_trunc_norm":
             gam_port = gate_damping_posterior_mean(gam_raw, se_t)
         else:
@@ -367,6 +392,7 @@ def evaluate_m34_arm(
         rollout_r_raw_med = None
         b0_rollout_r_norm_med = None
         b0_rollout_r_raw_med = None
+        b0_rollout_frac_inside_tau_r = None
         if r_norm_list:
             r_mat = torch.stack(r_norm_list, dim=1).cpu().numpy()  # (N, H_max) in normalized q units
             rf = r_mat[np.isfinite(r_mat)]
@@ -380,6 +406,9 @@ def evaluate_m34_arm(
                 if len(rf_b0) > 0:
                     b0_rollout_r_norm_med = float(np.median(rf_b0))
                     b0_rollout_r_raw_med = float(np.median(rf_b0) * s_coord)
+                    tau_r_cur = float(opr64.projector.tau_r.item()) if opr64.projector is not None else 0.0
+                    if tau_r_cur > 0.0:
+                        b0_rollout_frac_inside_tau_r = float(np.mean(rf_b0 <= tau_r_cur))
 
         init_feat = torch.cat([q0_out, p0_out], dim=-1).unsqueeze(1)
         roll_feat = torch.cat([qs, ps], dim=-1)
@@ -389,7 +418,8 @@ def evaluate_m34_arm(
         d_arr = samp.damping
         b_arr = samp.energy_band
         res: dict[str, Any] = {"horizons": {}}
-        for h in HORIZONS:
+        eval_horizons = [h for h in HORIZONS if h <= H_max] or [H_max]
+        for h in eval_horizons:
             all_m = physical_and_motion_metrics(pred_phys[:, 1 : h + 1], truth[:, 1 : h + 1], omega_scale)
             by_b = {
                 f"{bv:g}": physical_and_motion_metrics(pred_phys[d_arr == bv, 1 : h + 1], truth[d_arr == bv, 1 : h + 1], omega_scale)
@@ -419,6 +449,7 @@ def evaluate_m34_arm(
         res["diagnostics"] = {
             "start_mode": start_mode,
             "damping_mode_eval": damping_mode_eval,
+            "z_thresh": float(z_thresh),
             "transverse_mode": transverse_mode,
             "transverse_position_proj": bool(opr64.transverse_position_proj),
             "metric_enabled": bool(opr64.metric is not None),
@@ -428,10 +459,13 @@ def evaluate_m34_arm(
             "b0_init_energy_rel_err_median": float(np.median(init_energy_rel_err[b0_mask])) if b0_mask.any() else None,
             "b0_gamma_raw_p90": float(np.quantile(gam_raw_sec[b0_mask], 0.90)) if b0_mask.any() else None,
             "b0_gamma_port_p90": float(np.quantile(gam_port_sec[b0_mask], 0.90)) if b0_mask.any() else None,
+            "b0_gamma_port_nonzero_frac": float(np.mean(gam_port_sec[b0_mask] > 0.0)) if b0_mask.any() else None,
             "b1_gamma_raw_median": float(np.median(gam_raw_sec[b1_mask])) if b1_mask.any() else None,
             "b1_gamma_port_median": float(np.median(gam_port_sec[b1_mask])) if b1_mask.any() else None,
             "gamma_port_vs_true_b_rmse": float(np.sqrt(np.mean((gam_port_sec - d_arr) ** 2))),
             "lam_median": float(np.median(lam_t.squeeze(-1).cpu().numpy())),
+            "res_rho1_median": float(np.median(info["res_rho1"].squeeze(-1).cpu().numpy())),
+            "ar1_infl_median": float(np.median(info["ar1_infl"].squeeze(-1).cpu().numpy())),
             "fallback_2p_frac": fallback_2p_frac,
             "mean_cum_diss_perp": float(diss_np.mean()) if np.isfinite(diss_np).all() else None,
             "max_cum_diss_perp": float(diss_np.max()) if np.isfinite(diss_np).all() else None,
@@ -440,13 +474,14 @@ def evaluate_m34_arm(
             "rollout_r_norm_raw_z_median": rollout_r_raw_med,
             "b0_rollout_r_norm_normalized_median": b0_rollout_r_norm_med,
             "b0_rollout_r_norm_raw_z_median": b0_rollout_r_raw_med,
+            "b0_rollout_frac_inside_tau_r": b0_rollout_frac_inside_tau_r,
             "nonfinite_step_events": nonfinite_step_events,
             "nonfinite_trajectory_count": nonfinite_trajectory_count,
             "norm_gt_1e5_step_events": int(norm_gt_1e5_mask.sum().item()),
             "norm_gt_1e5_trajectory_count": int(norm_gt_1e5_mask.any(dim=-1).sum().item()),
             "knn_nn_dist_end_median": float(np.median(nn_end_finite)) if len(nn_end_finite) > 0 else None,
         }
-        if b0_mask.any():
+        if b0_mask.any() and H_max >= 320:
             b0_nonfinite = int((~np.isfinite(pred_phys[b0_mask, 1 : H_max + 1])).any(axis=(1, 2)).sum())
             if b0_nonfinite == 0:
                 ps_b0 = compute_phase_amp_split(pred_phys[b0_mask], truth[b0_mask], H_max)

@@ -542,12 +542,18 @@ def _act_net(action_dim: int, latent_dim: int) -> nn.Sequential:
     )
 
 
+def _inv_softplus(y: float) -> float:
+    return math.log(math.expm1(max(float(y), 1e-6)))
+
+
 class OPRPredictor(nn.Module):
     """Unified Orthogonal Port-Riemannian Predictor (OPR-WM).
 
     Supports:
       - metric_enabled=True/False (Riemannian G(q) vs Euclidean M=I ablation)
-      - transverse_enabled=True/False with C^1 tubular deadzone (tau_r, tau_v)
+      - transverse_enabled=True/False with either filtered-normal velocity Baumgarte
+        (`transverse_baumgarte=True`, zero deadzone/manual constants), direct Jacobian
+        projection (`transverse_jacobian_proj=True`), or legacy C^1 tubular deadzone
       - damping_mode in {'none', 'scalar_exp', 'cayley_lowrank'}
     """
 
@@ -572,6 +578,11 @@ class OPRPredictor(nn.Module):
         transverse_conserve_energy: bool = False,
         transverse_jacobian_proj: bool = False,
         transverse_position_proj: bool = False,
+        transverse_baumgarte: bool = False,
+        baumgarte_alpha_arc: float = 1.0,
+        baumgarte_max_tan_tilt: float = 0.5,
+        transverse_lambda_perp: float | None = None,
+        transverse_learn_rates: bool = False,
         tau_v_rel: float = 0.0,
         cayley_unit_direction: bool = False,
     ):
@@ -589,6 +600,8 @@ class OPRPredictor(nn.Module):
         self.transverse_conserve_energy = bool(transverse_conserve_energy)
         self.transverse_jacobian_proj = bool(transverse_jacobian_proj)
         self.transverse_position_proj = bool(transverse_position_proj)
+        self.transverse_baumgarte = bool(transverse_baumgarte)
+        self.baumgarte_max_tan_tilt = float(baumgarte_max_tan_tilt)
         self.tau_v_rel = float(tau_v_rel)
         # Optional non-Module callables for zero-training local-kNN projector replacement tests
         self.position_projector_override = None
@@ -620,6 +633,70 @@ class OPRPredictor(nn.Module):
         # Optional 2-scalar affine calibration gamma = relu(a * gamma_hat + c0) for scalar_exp
         self.gamma_scale = nn.Parameter(torch.tensor(1.0))
         self.gamma_bias = nn.Parameter(torch.tensor(0.0))
+
+        # Only attach Baumgarte rate state when enabled so legacy checkpoints stay strict=True compatible
+        if self.transverse_baumgarte:
+            self.enable_baumgarte(
+                alpha_arc=baumgarte_alpha_arc,
+                max_tan_tilt=baumgarte_max_tan_tilt,
+                lambda_perp=transverse_lambda_perp,
+                learn_rates=transverse_learn_rates,
+            )
+
+    def enable_baumgarte(
+        self,
+        alpha_arc: float = 1.0,
+        max_tan_tilt: float = 0.5,
+        lambda_perp: float | None = None,
+        learn_rates: bool = False,
+    ) -> None:
+        """Enable minimal filtered-normal velocity Baumgarte port (zero deadzone, exact ||w|| conservation)."""
+        ref = self.gamma_scale
+        self.transverse_enabled = True
+        self.transverse_baumgarte = True
+        self.transverse_jacobian_proj = False
+        self.transverse_conserve_energy = False
+        self.kappa = 0.0
+        self.beta_perp = 0.0
+        self.baumgarte_max_tan_tilt = float(max_tan_tilt)
+
+        alpha_t = torch.tensor(_inv_softplus(alpha_arc), dtype=ref.dtype, device=ref.device)
+        if "theta_alpha_arc" in self._parameters:
+            del self._parameters["theta_alpha_arc"]
+        if "theta_alpha_arc" in self._buffers:
+            del self._buffers["theta_alpha_arc"]
+        if learn_rates:
+            self.theta_alpha_arc = nn.Parameter(alpha_t)
+        else:
+            self.register_buffer("theta_alpha_arc", alpha_t)
+
+        if "theta_lambda_perp" in self._parameters:
+            del self._parameters["theta_lambda_perp"]
+        if "theta_lambda_perp" in self._buffers:
+            del self._buffers["theta_lambda_perp"]
+        if lambda_perp is not None:
+            lam_t = torch.tensor(_inv_softplus(lambda_perp), dtype=ref.dtype, device=ref.device)
+            if learn_rates:
+                self.theta_lambda_perp = nn.Parameter(lam_t)
+            else:
+                self.register_buffer("theta_lambda_perp", lam_t)
+
+    def current_alpha_arc(self) -> Tensor | None:
+        if not hasattr(self, "theta_alpha_arc"):
+            return None
+        return F.softplus(self.theta_alpha_arc)
+
+    def current_lambda_perp(self) -> Tensor | None:
+        if not hasattr(self, "theta_lambda_perp"):
+            return None
+        return F.softplus(self.theta_lambda_perp)
+
+    def pure_normal_residual(self, q: Tensor) -> Tensor:
+        """Return tangent-filtered pure normal residual r_perp(q) = (I - DA(q))(q - A(q))."""
+        assert self.projector is not None
+        r = self.projector.residual(q)
+        _, r_perp, _ = self.projector.jr_jvp_and_vjp(q, r)
+        return r_perp
 
     # ── Whitening / Legendre helpers (unified for Riemannian & Euclidean M=I) ──
 
@@ -683,7 +760,7 @@ class OPRPredictor(nn.Module):
         v_base = self.V_net(torch.cat([q, u_emb], dim=-1))
         return self.kinetic_from_v(q, v) + v_base
 
-    # ── Transverse Stabilization Port (Jacobian Projection OR Deadzone-Gated Steering) ──
+    # ── Transverse Stabilization Port (Baumgarte / Jacobian Projection / Deadzone Steering) ──
 
     def transverse_half_step(
         self,
@@ -691,9 +768,14 @@ class OPRPredictor(nn.Module):
         w: Tensor,
         m_st: dict[str, Tensor] | None = None,
         return_gate: bool = False,
+        h_step: Tensor | float | None = None,
     ):
         """Transverse velocity stabilization half-step on whitened velocity w.
 
+        - When `transverse_baumgarte=True`: tangent velocity projection (or continuous relaxation
+          `1 - exp(-h/2 * lambda_perp)` when `theta_lambda_perp` is attached) plus arc-length
+          Baumgarte inward tilt along the tangent-filtered pure normal residual
+          `r_perp = (I - DA(q))(q - A(q))`, rescaled back to `||w||` (`diss_perp === 0`).
         - When `transverse_jacobian_proj=True`: direct tangent projection
           `v <- DA(q) v` (or `velocity_tangent_override(q, v)`), whiten to `w_tilde = L(q)^{-1} v`,
           rescale back to `||w||` (no gate, no `beta_perp`, `diss_perp === 0`).
@@ -703,6 +785,36 @@ class OPRPredictor(nn.Module):
         if not self.transverse_enabled or (self.projector is None and self.velocity_tangent_override is None):
             zeros = w.new_zeros(w.shape[0])
             return (w, zeros, zeros) if return_gate else (w, zeros)
+
+        if self.transverse_baumgarte:
+            if self.projector is None:
+                zeros = w.new_zeros(w.shape[0])
+                return (w, zeros, zeros) if return_gate else (w, zeros)
+            v = self.metric.l_mul_cached(m_st, w) if (self.metric is not None and m_st is not None) else self.w_to_v(q, w)
+            _, v_perp, _ = self.projector.jr_jvp_and_vjp(q, v)
+            v_tan = v - v_perp
+            if hasattr(self, "theta_lambda_perp"):
+                h_eff = h_step.to(q.dtype) if isinstance(h_step, Tensor) else float(self.dt if h_step is None else h_step)
+                lam_p = F.softplus(self.theta_lambda_perp).to(q.dtype)
+                beta_h = 1.0 - torch.exp(-0.5 * h_eff * lam_p)
+                v_base = v - beta_h * v_perp
+            else:
+                v_base = v_tan
+            r_perp = self.pure_normal_residual(q)
+            rp_norm = (r_perp.pow(2).sum(dim=-1, keepdim=True) + 1e-24).sqrt()
+            rp_dir = r_perp / rp_norm.clamp_min(1e-12)
+            vtan_norm = (v_tan.pow(2).sum(dim=-1, keepdim=True) + 1e-30).sqrt()
+            alpha_arc = F.softplus(self.theta_alpha_arc).to(q.dtype)
+            mt = self.baumgarte_max_tan_tilt
+            tan_tilt = mt * torch.tanh((alpha_arc * rp_norm) / mt)
+            v_target = v_base - (tan_tilt * vtan_norm) * rp_dir
+            w_tilde = self.metric.l_inv_mul_cached(m_st, v_target) if (self.metric is not None and m_st is not None) else self.v_to_w(q, v_target)
+            w_norm = (w.pow(2).sum(dim=-1, keepdim=True) + 1e-30).sqrt()
+            wt_norm = (w_tilde.pow(2).sum(dim=-1, keepdim=True) + 1e-30).sqrt()
+            active_norm = wt_norm > 1e-12
+            w_next = torch.where(active_norm, w_tilde * (w_norm / wt_norm.clamp_min(1e-12)), w)
+            diss = w.new_zeros(w.shape[0])
+            return (w_next, diss, tan_tilt.squeeze(-1).detach()) if return_gate else (w_next, diss)
 
         if self.transverse_jacobian_proj:
             v = self.metric.l_mul_cached(m_st, w) if (self.metric is not None and m_st is not None) else self.w_to_v(q, w)
@@ -832,7 +944,7 @@ class OPRPredictor(nn.Module):
         st0 = self.metric.cached_state(q0) if self.metric is not None else None
         w = self.metric.l_inv_mul_cached(st0, v0) if st0 is not None else self.v_to_w(q0, v0)
         w, diss_phys1 = self.physical_half_step(q0, w, h_col, context, calibrated=calibrated)
-        w, diss_perp1, gate_perp1 = self.transverse_half_step(q0, w, m_st=st0, return_gate=True)
+        w, diss_perp1, gate_perp1 = self.transverse_half_step(q0, w, m_st=st0, return_gate=True, h_step=h_col)
         p0 = self.metric.lt_inv_mul_cached(st0, w) if st0 is not None else self.w_to_p(q0, w)
 
         q1, p1, st1 = self.step_conservative_qp(q0, p0, u, h_col, st0=st0)
@@ -843,7 +955,7 @@ class OPRPredictor(nn.Module):
                 st1 = self.metric.cached_state(q1) if self.metric is not None else None
 
         w1 = self.metric.lt_mul_cached(st1, p1) if st1 is not None else self.p_to_w(q1, p1)
-        w1, diss_perp2, gate_perp2 = self.transverse_half_step(q1, w1, m_st=st1, return_gate=True)
+        w1, diss_perp2, gate_perp2 = self.transverse_half_step(q1, w1, m_st=st1, return_gate=True, h_step=h_col)
         w1, diss_phys2 = self.physical_half_step(q1, w1, h_col, context, calibrated=calibrated)
         v1 = self.metric.l_mul_cached(st1, w1) if st1 is not None else self.w_to_v(q1, w1)
 
@@ -909,6 +1021,24 @@ def gate_damping_by_se(gamma: Tensor, gamma_se: Tensor, z_thresh: float = 2.0) -
     return torch.where(keep, gamma, torch.zeros_like(gamma))
 
 
+def gate_damping_soft(gamma: Tensor, gamma_se: Tensor, z_thresh: float = 1.0) -> Tensor:
+    """Continuous non-negative soft-threshold gate: max(0, gamma - z_thresh * gamma_se).
+    Exact zero for gamma <= z_thresh * gamma_se; exact gamma when gamma_se == 0.
+    """
+    return (gamma - float(z_thresh) * gamma_se).clamp_min(0.0)
+
+
+def gate_damping_garrote(gamma: Tensor, gamma_se: Tensor, z_thresh: float = 1.5) -> Tensor:
+    """Continuous non-negative Garrote shrinkage: gamma * max(0, 1 - (z_thresh * se / gamma)^2).
+    Exact zero for gamma <= z_thresh * se, continuous across the threshold, and O(1/SNR^2)
+    asymptotically unbiased for strong damping (exact gamma when se == 0).
+    """
+    pos = gamma > 0.0
+    g_safe = torch.where(pos, gamma, torch.ones_like(gamma))
+    ratio = (float(z_thresh) * gamma_se / g_safe).clamp(0.0, 1.0)
+    return torch.where(pos, gamma * (1.0 - ratio.pow(2)), torch.zeros_like(gamma))
+
+
 def gate_damping_posterior_mean(gamma: Tensor, gamma_se: Tensor) -> Tensor:
     """Truncated-normal posterior mean E[gamma_true | gamma_hat, gamma_true >= 0]:
          gamma + se * phi(z) / Phi(z),   z = gamma / se.
@@ -945,13 +1075,17 @@ def gate_damping_posterior_mean(gamma: Tensor, gamma_se: Tensor) -> Tensor:
 
 
 def apply_damping_gate(gamma: Tensor, gamma_se: Tensor, mode: str = "se2.0") -> Tensor:
-    """Unified gating dispatcher for Z4 comparison."""
+    """Unified gating dispatcher supporting hard SE, soft-threshold, Garrote, and trunc_norm."""
     if mode == "clamp":
         return gamma.clamp_min(0.0)
-    if mode == "se1.0":
-        return gate_damping_by_se(gamma, gamma_se, z_thresh=1.0)
-    if mode in ("se2.0", "se"):
+    if mode == "se":
         return gate_damping_by_se(gamma, gamma_se, z_thresh=2.0)
+    if mode.startswith("se"):
+        return gate_damping_by_se(gamma, gamma_se, z_thresh=float(mode[2:]))
+    if mode.startswith("soft"):
+        return gate_damping_soft(gamma, gamma_se, z_thresh=float(mode[4:] or "1.0"))
+    if mode.startswith("garrote"):
+        return gate_damping_garrote(gamma, gamma_se, z_thresh=float(mode[7:] or "1.5"))
     if mode == "trunc_norm":
         return gate_damping_posterior_mean(gamma, gamma_se)
     raise ValueError(f"Unknown damping gate mode: {mode}")
@@ -970,6 +1104,8 @@ def estimate_riemannian_history_damping(
     v_mid_override: Tensor | None = None,
     projected_port: LowRankCayleyPort | None = None,
     return_info: bool = False,
+    ar1_se: bool = False,
+    max_rho1: float = 0.85,
 ):
     """Scale-, offset-, curvature-, and K:V-ratio-invariant label-free damping estimator (M1).
 
@@ -984,8 +1120,12 @@ def estimate_riemannian_history_damping(
     lam = 1) when V_t is degenerate or the column-normalized centered design matrix has
     condition number > cond_max.
 
+    When `ar1_se=True`, inflates the i.i.d. OLS standard error by the scale-invariant lag-1
+    autocorrelation factor `sqrt((1 + rho1) / (1 - rho1))` (`rho1` clamped to `[0, max_rho1]`).
+    Both `gamma_se_ols` and `gamma_se_ar1` are always exposed in `info` when `return_info=True`.
+
     IMPORTANT: gamma is NOT clamped inside this function (clamping to >= 0 happens only
-    at the dissipation port or via `gate_damping_by_se`).
+    at the dissipation port or via `gate_damping_*`).
 
     Returns:
         (gamma, lam, gamma_se) each of shape (B, 1) in q_history.dtype,
@@ -1087,7 +1227,21 @@ def estimate_riemannian_history_damping(
 
     gamma = torch.where(well_cond_3p, gamma_3p, torch.where(active, gamma_2p_raw, zeros))
     lam = torch.where(well_cond_3p, lam_3p, ones)
-    gamma_se = torch.where(well_cond_3p, se_3p, torch.where(active, se_2p_raw, zeros))
+    gamma_se_ols = torch.where(well_cond_3p, se_3p, torch.where(active, se_2p_raw, zeros))
+
+    # AR(1) lag-1 autocorrelation SE inflation for serially correlated history residuals
+    res_sel = torch.where(well_cond_3p, res_3p, res_2p)
+    if M >= 3:
+        r_prev, r_next = res_sel[:, :-1], res_sel[:, 1:]
+        r_num = (r_prev * r_next).sum(dim=1, keepdim=True)
+        r_den = (r_prev.pow(2).sum(dim=1, keepdim=True) * r_next.pow(2).sum(dim=1, keepdim=True)).clamp_min(1e-60).sqrt()
+        res_rho1 = (r_num / r_den).clamp(0.0, float(max_rho1))
+        ar1_infl = ((1.0 + res_rho1) / (1.0 - res_rho1)).sqrt()
+    else:
+        res_rho1 = zeros
+        ar1_infl = ones
+    gamma_se_ar1 = gamma_se_ols * ar1_infl
+    gamma_se = gamma_se_ar1 if ar1_se else gamma_se_ols
 
     gamma_out = gamma.to(out_dtype)
     lam_out = lam.to(out_dtype)
@@ -1109,6 +1263,10 @@ def estimate_riemannian_history_damping(
         "fallback_2p": active & (~well_cond_3p),
         "cond": cond.to(out_dtype),
         "abs_rho": abs_rho.to(out_dtype),
+        "gamma_se_ols": gamma_se_ols.to(out_dtype),
+        "gamma_se_ar1": gamma_se_ar1.to(out_dtype),
+        "res_rho1": res_rho1.to(out_dtype),
+        "ar1_infl": ar1_infl.to(out_dtype),
         "gamma_2p": torch.where(active, gamma_2p_raw, zeros).to(out_dtype),
         "gamma_2p_se": torch.where(active, se_2p_raw, zeros).to(out_dtype),
         "r2_2p": r2_2p.to(out_dtype),

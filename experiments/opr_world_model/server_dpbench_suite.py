@@ -38,11 +38,21 @@ from opr_models import (
     estimate_riemannian_history_damping,
 )
 
-SSD = Path("/home/weizhixin/ssd")
-UNDAMPED_H5 = SSD / "undamped_stage_a_launch_20261105T053810Z/data/undamped_v1/undamped.h5"
-SEEN_H5 = SSD / "staged_damping_d2_launch_20261106T064931Z/run/data_multi/seen.h5"
-VAL_LONG_H5 = SSD / "damping_repair_20261116/assets_v2/val_long.h5"
-SIGREG_FILE = SSD / "normal_dof_20261119T065908Z/v2/third_party/le-wm/module.py"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DP_REPO_DIR = REPO_ROOT / "experiments/damped_pendulum"
+SSD = Path(os.environ.get("OPR_SSD_ROOT", "/home/weizhixin/ssd"))
+_DATA_ROOT = os.environ.get("OPR_DATA_ROOT", "")
+if _DATA_ROOT:
+    _dr = Path(_DATA_ROOT)
+    UNDAMPED_H5 = _dr / "a/undamped.h5"
+    SEEN_H5 = _dr / "multi/seen.h5"
+    VAL_LONG_H5 = _dr / "val_long.h5"
+else:
+    UNDAMPED_H5 = SSD / "undamped_stage_a_launch_20261105T053810Z/data/undamped_v1/undamped.h5"
+    SEEN_H5 = SSD / "staged_damping_d2_launch_20261106T064931Z/run/data_multi/seen.h5"
+    VAL_LONG_H5 = SSD / "damping_repair_20261116/assets_v2/val_long.h5"
+_LOCAL_SIGREG = DP_REPO_DIR / "third_party/le-wm/module.py"
+SIGREG_FILE = _LOCAL_SIGREG if _LOCAL_SIGREG.exists() else (SSD / "normal_dof_20261119T065908Z/v2/third_party/le-wm/module.py")
 
 EXPECTED_HASHES = {
     "undamped": "51cebf0876b1291abf1aa0f9ccee52a9dcf1cbed1840b51df173f55e35c0932",  # prefix checked via full below

@@ -30,8 +30,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-SSD = Path("/home/weizhixin/ssd")
-COMP_CODE = SSD / "official_comparison_launch_20261108T092500Z/code"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DP_REPO_DIR = REPO_ROOT / "experiments/damped_pendulum"
+SSD = Path(os.environ.get("OPR_SSD_ROOT", "/home/weizhixin/ssd"))
+COMP_CODE = DP_REPO_DIR if (DP_REPO_DIR / "dpbench").exists() else (SSD / "official_comparison_launch_20261108T092500Z/code")
 if str(COMP_CODE) not in sys.path:
     sys.path.insert(0, str(COMP_CODE))
 
@@ -56,7 +58,8 @@ from server_dpbench_suite import (  # noqa: E402
     targets_to_physics,
 )
 
-SINGLE_H5 = SSD / "staged_damping_d2_launch_20261106T064931Z/run/data_single/damping.h5"
+_DATA_ROOT = os.environ.get("OPR_DATA_ROOT", "")
+SINGLE_H5 = (Path(_DATA_ROOT) / "single/damping.h5") if _DATA_ROOT else (SSD / "staged_damping_d2_launch_20261106T064931Z/run/data_single/damping.h5")
 HISTORY = 21
 TARGET_TAIL = 2
 DT_SEC = 0.1

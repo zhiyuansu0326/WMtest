@@ -9,9 +9,12 @@ import torch
 from opr_models import (
     OPRPredictor,
     LowRankCayleyPort,
+    apply_damping_gate,
     estimate_riemannian_history_damping,
     gate_damping_by_se,
+    gate_damping_garrote,
     gate_damping_posterior_mean,
+    gate_damping_soft,
 )
 
 
@@ -148,6 +151,40 @@ def verify_all() -> dict:
         results[f"jacproj_{tag_m}_diss_max"] = c1a_diss_max
         assert c1a_dH_rel_err < 1e-14 and c1a_diss_max == 0.0
 
+        # 3b. Minimal filtered-normal Baumgarte velocity port (both 1-param and combined lambda+alpha)
+        legacy_sd = {k: v.clone() for k, v in m_core.state_dict().items()}
+        assert "theta_alpha_arc" not in legacy_sd and "theta_lambda_perp" not in legacy_sd
+        for bg_tag, lam_init in [("bg1p", None), ("bg_lam", 1.2)]:
+            m_bg = OPRPredictor(
+                latent_dim=d, action_dim=1, v_hidden=48, m_hidden=48, rank=3,
+                dt=0.1, p_scale=1.6, n_fp_iters=14, metric_enabled=use_metric,
+                transverse_enabled=True, kappa=0.0, beta_perp=0.0, bottleneck_dim=4,
+                damping_mode="scalar_exp",
+            )
+            m_bg.load_state_dict(legacy_sd, strict=True)
+            m_bg.enable_baumgarte(alpha_arc=1.0, max_tan_tilt=0.5, lambda_perp=lam_init, learn_rates=True)
+            p_bg_before = m_bg.w_to_p(q_ood, w_ood)
+            H_bg_before = m_bg.H_tot_from_qp(q_ood, p_bg_before)
+            w_bg_after, diss_bg, tilt_bg = m_bg.transverse_half_step(q_ood, w_ood, return_gate=True, h_step=0.5)
+            p_bg_after = m_bg.w_to_p(q_ood, w_bg_after)
+            H_bg_after = m_bg.H_tot_from_qp(q_ood, p_bg_after)
+            bg_dH_rel_err = float((H_bg_after - H_bg_before).abs().max().item() / (1.0 + H_bg_before.abs()).max().item())
+            bg_diss_max = float(diss_bg.abs().max().item())
+            results[f"{bg_tag}_{tag_m}_dH_rel_err"] = bg_dH_rel_err
+            results[f"{bg_tag}_{tag_m}_diss_max"] = bg_diss_max
+            assert bg_dH_rel_err < 1e-14 and bg_diss_max == 0.0
+            assert bool((tilt_bg >= 0.0).all().item()) and float(tilt_bg.max().item()) <= 0.5 + 1e-12
+            # Turning-point safety (v=0, 1e-15, 1e-7)
+            w_tp_bg, diss_tp_bg = m_bg.transverse_half_step(q_small, m_bg.v_to_w(q_small, v_turning), h_step=0.5)
+            assert bool(torch.isfinite(w_tp_bg).all().item()) and float(diss_tp_bg.abs().max().item()) == 0.0
+            assert float(w_tp_bg[:4].abs().max().item()) == 0.0
+            # Differentiable rate parameter check via full step_qv
+            q_g, v_g, _ = m_bg.step_qv(q_ood[:8], m_bg.w_to_v(q_ood[:8], w_ood[:8]), dt=0.5, context=torch.zeros(8, 1))
+            (q_g.pow(2).mean() + v_g.pow(2).mean()).backward()
+            assert m_bg.theta_alpha_arc.grad is not None and bool(torch.isfinite(m_bg.theta_alpha_arc.grad).all().item())
+            if lam_init is not None:
+                assert m_bg.theta_lambda_perp.grad is not None and bool(torch.isfinite(m_bg.theta_lambda_perp.grad).all().item())
+
         # Position projection switch (`transverse_position_proj=True`, `kappa=0.0`) check
         m_core.transverse_position_proj = True
         m_core.kappa = 0.0
@@ -158,7 +195,7 @@ def verify_all() -> dict:
         # Damping estimator unified v_to_w check on actual OPRPredictor instance
         qh_dummy = torch.randn(4, 21, d) * 0.2
         dth_dummy = torch.full((4, 20, 1), 0.1)
-        gam_d, lam_d, se_d = estimate_riemannian_history_damping(m_core, qh_dummy, dth_dummy, deriv_order=4)
+        gam_d, lam_d, se_d = estimate_riemannian_history_damping(m_core, qh_dummy, dth_dummy, deriv_order=4, ar1_se=True)
         assert bool(torch.isfinite(gam_d).all().item()) and bool(torch.isfinite(lam_d).all().item()) and bool(torch.isfinite(se_d).all().item())
 
     # M5: Context-free unit-direction LowRankCayleyPort exact norm=1 & energy contraction
@@ -348,8 +385,56 @@ def verify_all() -> dict:
     assert abs(float(pm_grid[0].item()) - 0.02 / 60.0) < 1e-6
     assert abs(float(pm_grid[-1].item()) - 1.2) < 1e-14
 
+    # Test AR(1) SE scale/offset/K:V invariance, serial-correlation inflation, and Soft/Garrote gates
+    _, _, se_ar1_base, info_ar1_base = estimate_riemannian_history_damping(
+        MockRiemPredictor(use_riem=True, c_E=1.0, c_0=0.0), q_hist_t, dt_hist_t, deriv_order=4, ar1_se=True, return_info=True
+    )
+    _, _, se_ar1_scaled, info_ar1_scaled = estimate_riemannian_history_damping(
+        MockRiemPredictor(use_riem=True, c_E=7.3, c_0=-11.4, c_K_mult=1.12), q_hist_t, dt_hist_t, deriv_order=4, ar1_se=True, return_info=True
+    )
+    ar1_se_invariance_err = float((se_ar1_base - se_ar1_scaled).abs().max().item())
+    assert ar1_se_invariance_err < 1e-13, f"ar1_se_invariance_err={ar1_se_invariance_err}"
+    assert bool((info_ar1_base["ar1_infl"] >= 1.0 - 1e-15).all().item())
+    assert bool((info_ar1_base["gamma_se_ar1"] >= info_ar1_base["gamma_se_ols"] - 1e-15).all().item())
+
+    # Inject smooth cosine(2*theta) potential discrepancy => strongly positive lag-1 residual autocorrelation
+    class SmoothBiasPredictor(MockRiemPredictor):
+        def V_net(self, qu):
+            q = qu[:, :d_sim]
+            th = decode_theta_exact(q)
+            return super().V_net(qu) + 0.08 * torch.cos(2.0 * th)
+
+    _, _, _, info_corr = estimate_riemannian_history_damping(
+        SmoothBiasPredictor(use_riem=True), q_hist_t, dt_hist_t, deriv_order=4, ar1_se=True, return_info=True
+    )
+    ar1_infl_median_smooth = float(info_corr["ar1_infl"].median().item())
+    assert ar1_infl_median_smooth > 1.5, f"Expected AR(1) SE inflation > 1.5 on smooth bias, got {ar1_infl_median_smooth}"
+
+    # Verify Soft-threshold & Garrote gates: exact zero at/below threshold, continuity, noiseless exactness, dispatcher
+    g_test = torch.tensor([-0.5, 0.0, 0.015, 0.03, 0.06, 0.5, 1.0])
+    s_test = torch.full_like(g_test, 0.02)
+    soft_out = gate_damping_soft(g_test, s_test, z_thresh=1.5)
+    gar_out = gate_damping_garrote(g_test, s_test, z_thresh=1.5)
+    assert float(soft_out[:4].abs().max().item()) == 0.0
+    assert float(gar_out[:4].abs().max().item()) == 0.0
+    assert abs(float(soft_out[4].item()) - 0.03) < 1e-14
+    assert abs(float(gar_out[4].item()) - 0.06 * (1.0 - 0.25)) < 1e-14
+    # Garrote asymptotic unbiasedness at high SNR (gamma=1.0, se=0.02, z=1.5 => ratio=0.03 => 0.9991)
+    assert float(gar_out[-1].item()) > 0.999
+    # Exact noiseless recovery (se == 0)
+    g_zero_se = torch.tensor([0.0, 0.05, 0.5])
+    assert float((gate_damping_soft(g_zero_se, torch.zeros_like(g_zero_se), 1.5) - g_zero_se).abs().max().item()) == 0.0
+    assert float((gate_damping_garrote(g_zero_se, torch.zeros_like(g_zero_se), 1.5) - g_zero_se).abs().max().item()) == 0.0
+    assert float((apply_damping_gate(g_test, s_test, "soft1.5") - soft_out).abs().max().item()) == 0.0
+    assert float((apply_damping_gate(g_test, s_test, "garrote1.5") - gar_out).abs().max().item()) == 0.0
+    # Extreme float32 overflow safety (gamma = 1e-30, se = 1.0)
+    gar_tiny32 = gate_damping_garrote(torch.tensor([1e-30], dtype=torch.float32), torch.tensor([1.0], dtype=torch.float32), 1.5)
+    assert bool(torch.isfinite(gar_tiny32).all().item()) and float(gar_tiny32.item()) == 0.0
+
     results["history_damping_scale_offset_invariance_err"] = scale_invariance_err
     results["history_damping_se_scale_invariance_err"] = se_scale_invariance_err
+    results["history_damping_ar1_se_invariance_err"] = ar1_se_invariance_err
+    results["history_damping_ar1_infl_median_smooth_bias"] = ar1_infl_median_smooth
     results["history_damping_kv_mismatch_invariance_err"] = kv_mismatch_invariance_err
     results["history_damping_kv_mismatch_lam_err"] = kv_mismatch_lam_err
     results["history_damping_curved_euclid_rmse"] = euclid_rmse
