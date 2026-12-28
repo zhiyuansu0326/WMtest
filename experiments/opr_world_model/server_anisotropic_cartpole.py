@@ -37,8 +37,13 @@ from opr_models import (
     estimate_riemannian_history_damping,
 )
 
-SSD = Path("/home/weizhixin/ssd")
-SIGREG_FILE = SSD / "normal_dof_20261119T065908Z/v2/third_party/le-wm/module.py"
+import os
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DP_REPO_DIR = REPO_ROOT / "experiments/damped_pendulum"
+SSD = Path(os.environ.get("OPR_SSD_ROOT", "/home/weizhixin/ssd"))
+_LOCAL_SIGREG = DP_REPO_DIR / "third_party/le-wm/module.py"
+SIGREG_FILE = _LOCAL_SIGREG if _LOCAL_SIGREG.exists() else (SSD / "normal_dof_20261119T065908Z/v2/third_party/le-wm/module.py")
 
 # Upstream cart_pole.py physical constants & renderer parameters
 M_CART = 1.0
