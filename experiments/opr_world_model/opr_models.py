@@ -797,9 +797,8 @@ class OPRPredictor(nn.Module):
                 h_eff = h_step.to(q.dtype) if isinstance(h_step, Tensor) else float(self.dt if h_step is None else h_step)
                 lam_p = F.softplus(self.theta_lambda_perp).to(q.dtype)
                 beta_h = 1.0 - torch.exp(-0.5 * h_eff * lam_p)
-                v_base = v - beta_h * v_perp
             else:
-                v_base = v_tan
+                beta_h = 1.0
             r_perp = self.pure_normal_residual(q)
             rp_norm = (r_perp.pow(2).sum(dim=-1, keepdim=True) + 1e-24).sqrt()
             rp_dir = r_perp / rp_norm.clamp_min(1e-12)
@@ -807,7 +806,7 @@ class OPRPredictor(nn.Module):
             alpha_arc = F.softplus(self.theta_alpha_arc).to(q.dtype)
             mt = self.baumgarte_max_tan_tilt
             tan_tilt = mt * torch.tanh((alpha_arc * rp_norm) / mt)
-            v_target = v_base - (tan_tilt * vtan_norm) * rp_dir
+            v_target = v - beta_h * (v_perp + (tan_tilt * vtan_norm) * rp_dir)
             w_tilde = self.metric.l_inv_mul_cached(m_st, v_target) if (self.metric is not None and m_st is not None) else self.v_to_w(q, v_target)
             w_norm = (w.pow(2).sum(dim=-1, keepdim=True) + 1e-30).sqrt()
             wt_norm = (w_tilde.pow(2).sum(dim=-1, keepdim=True) + 1e-30).sqrt()

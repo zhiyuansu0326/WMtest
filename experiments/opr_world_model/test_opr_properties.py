@@ -184,6 +184,10 @@ def verify_all() -> dict:
             assert m_bg.theta_alpha_arc.grad is not None and bool(torch.isfinite(m_bg.theta_alpha_arc.grad).all().item())
             if lam_init is not None:
                 assert m_bg.theta_lambda_perp.grad is not None and bool(torch.isfinite(m_bg.theta_lambda_perp.grad).all().item())
+                # Continuous-time O(h) relaxation check: as h -> 0, ||w_next - w|| / ||w|| scales O(h)
+                w_h0, _ = m_bg.transverse_half_step(q_ood[:8], w_ood[:8], h_step=1e-6)
+                rel_small_h = float(((w_h0 - w_ood[:8]).norm(dim=-1) / w_ood[:8].norm(dim=-1).clamp_min(1e-12)).max().item())
+                assert rel_small_h < 1e-4, f"baumgarte_lambda failed O(h) small-step limit: {rel_small_h}"
 
         # Position projection switch (`transverse_position_proj=True`, `kappa=0.0`) check
         m_core.transverse_position_proj = True

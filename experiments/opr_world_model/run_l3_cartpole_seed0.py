@@ -292,7 +292,8 @@ def main():
     p.add_argument("--n-tan-iters", type=int, default=3)
     p.add_argument("--w-align", type=float, default=0.2)
     p.add_argument("--w-flat", type=float, default=2.0)
-    p.add_argument("--train-gate", type=str, default="se2.0", help="Gate applied on AR(1) SE during port training")
+    p.add_argument("--baumgarte-lambda", type=float, default=2.0, help="Continuous normal relaxation rate (s^-1); <=0 uses hard baumgarte_1p")
+    p.add_argument("--train-gate", type=str, default="se1.5", help="Gate applied on AR(1) SE during port training")
     p.add_argument("--horizons", type=int, nargs=3, default=[20, 36, 54])
     p.add_argument("--include-test", action="store_true")
     p.add_argument("--batch-size", type=int, default=32)
@@ -304,9 +305,10 @@ def main():
     args.data_root.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     seed_all(args.seed)
+    lam_init = float(args.baumgarte_lambda) if float(args.baumgarte_lambda) > 0.0 else None
     print(
         f"[L3] device={device} seed={args.seed} w_jac={args.w_jac:g} n_tan_iters={args.n_tan_iters} "
-        f"train_gate=AR1+{args.train_gate} include_test={args.include_test}",
+        f"baumgarte_lambda={lam_init} train_gate=AR1+{args.train_gate} include_test={args.include_test}",
         flush=True,
     )
 
@@ -364,10 +366,18 @@ def main():
     opr_m5 = build_l3_opr()
     if model_ckpt.exists():
         mck = torch.load(model_ckpt, map_location=device, weights_only=False)
-        opr_m5.enable_baumgarte(alpha_arc=1.0, max_tan_tilt=0.5, lambda_perp=None, learn_rates=True)
+        has_lam = "theta_lambda_perp" in mck["opr"]
+        opr_m5.enable_baumgarte(alpha_arc=0.5, max_tan_tilt=0.5, lambda_perp=(2.0 if has_lam else None), learn_rates=True)
         opr_m5.load_state_dict(mck["opr"], strict=True)
-        opr_m5.cayley_port.bind_owner_and_projector(opr_m5, opr_m5.projector)
+        if "tan_projector" in mck:
+            tan_proj = DenoisingManifoldProjector(latent_dim=q_dim, hidden_dim=192, bottleneck_dim=12).to(device)
+            tan_proj.load_state_dict(mck["tan_projector"], strict=True)
+            tan_proj.eval()
+        else:
+            tan_proj = opr_m5.projector
+        opr_m5.cayley_port.bind_owner_and_projector(opr_m5, tan_proj)
         opr_m5.eval()
+        man_cal = mck.get("manifold_projector_deadzone")
         tan_cal = mck["tan_projector_deadzone"]
         print(f"[L3] Loaded cached full model {model_ckpt}", flush=True)
     else:
@@ -375,28 +385,31 @@ def main():
             raise FileNotFoundError(f"--eval-only set but {model_ckpt} does not exist")
         if backbone_ckpt.exists():
             bck = torch.load(backbone_ckpt, map_location=device, weights_only=False)
-            opr_m5.enable_baumgarte(alpha_arc=1.0, max_tan_tilt=0.5, lambda_perp=None, learn_rates=True)
+            has_lam = "theta_lambda_perp" in bck["opr"]
+            opr_m5.enable_baumgarte(alpha_arc=0.5, max_tan_tilt=0.5, lambda_perp=(2.0 if has_lam else None), learn_rates=True)
             b_sd = {k: v for k, v in bck["opr"].items() if not k.startswith("cayley_port.")}
             opr_m5.load_state_dict(b_sd, strict=False)
-            tan_cal = bck["tan_projector_deadzone"]
+            man_cal = bck.get("manifold_projector_deadzone", bck.get("tan_projector_deadzone"))
             print(f"[L3] Loaded cached Baumgarte conservative backbone {backbone_ckpt}", flush=True)
         else:
             s1_sd = {k: v for k, v in ck_s1["opr"].items() if not k.startswith("cayley_port.")}
             opr_m5.load_state_dict(s1_sd, strict=False)
 
-            # 1. Fit ONE shared rank-regularized tangent projector (w_jac=0.003, bottleneck=12)
-            tan_proj, tan_cal = fit_tangent_projector_core(
+            # 1. Fit UNBIASED manifold projector (w_jac=0.0, bottleneck=12) for continuous Baumgarte
+            #    so tangent singular values along Cart (e_x) and Pole (e_theta) are NOT anisotropically shrunk.
+            man_proj, man_cal = fit_tangent_projector_core(
                 qf=qf_tr, vf=vf_tr, latent_dim=q_dim, hidden_dim=192, bottleneck_dim=12,
-                device=device, seed=args.seed, steps=args.dae_steps, w_jac=args.w_jac,
+                device=device, seed=args.seed, steps=args.dae_steps, w_jac=0.0,
                 r_quantile=0.985, v_quantile=0.985, safety_mult=1.3,
             )
-            opr_m5.projector = tan_proj.to(device)
+            opr_m5.projector = man_proj.to(device)
             for param in opr_m5.projector.parameters():
                 param.requires_grad_(False)
             opr_m5.projector.eval()
+            print(f"[L3] Fitted unbiased manifold projector (w_jac=0.0): {man_cal}", flush=True)
 
-            # 2. Enable minimal 1-param Baumgarte and refine conservative backbone (fd4_5pt + M2 flatness)
-            opr_m5.enable_baumgarte(alpha_arc=1.0, max_tan_tilt=0.5, lambda_perp=None, learn_rates=True)
+            # 2. Enable continuous-time Baumgarte (baumgarte_lambda) & refine conservative backbone
+            opr_m5.enable_baumgarte(alpha_arc=0.5, max_tan_tilt=0.5, lambda_perp=lam_init, learn_rates=True)
             q_tr_und = q_tr[torch.from_numpy(b_tr == 0.0).to(device)]
             dtw_und = q_tr_und.new_full((q_tr_und.shape[0], q_tr_und.shape[1] - 1, 1), DT)
             v_und_fd4 = centered_velocity_5pt(q_tr_und, dtw_und, order=4)
@@ -405,12 +418,14 @@ def main():
             rng = np.random.default_rng(72000 + args.seed)
             tau_ref = DT
 
+            rate_names = {"theta_alpha_arc", "theta_lambda_perp"}
+            rate_params = [p for n, p in opr_m5.named_parameters() if n in rate_names]
             core_params = [
                 p for n, p in opr_m5.named_parameters()
-                if not n.startswith("cayley_port.") and not n.startswith("projector.") and n != "theta_alpha_arc"
+                if not n.startswith("cayley_port.") and not n.startswith("projector.") and n not in rate_names
             ]
             opt_c = torch.optim.AdamW(
-                [{"params": core_params, "lr": 4e-4}, {"params": [opr_m5.theta_alpha_arc], "lr": 1e-2, "weight_decay": 0.0}],
+                [{"params": core_params, "lr": 4e-4}, {"params": rate_params, "lr": 1e-2, "weight_decay": 0.0}],
                 weight_decay=1e-4,
             )
             sch_c = torch.optim.lr_scheduler.CosineAnnealingLR(opt_c, T_max=max(1, args.cons_steps), eta_min=2e-5)
@@ -453,29 +468,45 @@ def main():
                 )
                 opt_c.zero_grad(set_to_none=True)
                 lc.backward()
-                torch.nn.utils.clip_grad_norm_(core_params + [opr_m5.theta_alpha_arc], 0.8)
+                torch.nn.utils.clip_grad_norm_(core_params + rate_params, 0.8)
                 opt_c.step()
                 sch_c.step()
 
                 if step % max(1, min(400, args.cons_steps)) == 0 or step == args.cons_steps:
+                    lp_val = opr_m5.current_lambda_perp()
+                    lp_s = f"{float(lp_val.item()):.4f}" if lp_val is not None else "inf"
                     print(
                         f"[L3-Backbone][s={args.seed}] step {step}/{args.cons_steps} H={H} loss={lc.item():.5f} "
-                        f"stdH/K={med_std:.4f} alpha={float(opr_m5.current_alpha_arc().item()):.4f}",
+                        f"stdH/K={med_std:.4f} alpha={float(opr_m5.current_alpha_arc().item()):.4f} lam_perp={lp_s}",
                         flush=True,
                     )
 
+            lp_val = opr_m5.current_lambda_perp()
             atomic_save_torch(
                 {
                     "seed": args.seed,
                     "opr": opr_m5.state_dict(),
-                    "tan_projector_deadzone": tan_cal,
+                    "manifold_projector_deadzone": man_cal,
                     "learned_alpha_arc": float(opr_m5.current_alpha_arc().item()),
+                    "learned_lambda_perp": float(lp_val.item()) if lp_val is not None else None,
                 },
                 backbone_ckpt,
             )
 
-        # 3. Train M5-v3 IteratedTangentCayleyPort with AR(1) SE gate & zero upper clamp
-        opr_m5.cayley_port.bind_owner_and_projector(opr_m5, opr_m5.projector)
+        # 3. Fit rank-2 tangent filter `tan_proj` (w_jac=0.003) STRICTLY for M5-v3 IteratedTangentCayleyPort
+        tan_proj, tan_cal = fit_tangent_projector_core(
+            qf=qf_tr, vf=vf_tr, latent_dim=q_dim, hidden_dim=192, bottleneck_dim=12,
+            device=device, seed=args.seed + 100, steps=args.dae_steps, w_jac=args.w_jac,
+            r_quantile=0.985, v_quantile=0.985, safety_mult=1.3,
+        )
+        tan_proj = tan_proj.to(device)
+        for param in tan_proj.parameters():
+            param.requires_grad_(False)
+        tan_proj.eval()
+        print(f"[L3] Fitted rank-regularized tangent filter (w_jac={args.w_jac:g}): {tan_cal}", flush=True)
+
+        # 4. Train M5-v3 IteratedTangentCayleyPort with AR(1) SE gate & zero upper clamp
+        opr_m5.cayley_port.bind_owner_and_projector(opr_m5, tan_proj)
         for param in opr_m5.parameters():
             param.requires_grad_(False)
         for param in opr_m5.cayley_port.parameters():
@@ -537,17 +568,21 @@ def main():
                 )
 
         opr_m5.eval()
+        lp_val = opr_m5.current_lambda_perp()
         atomic_save_torch(
             {
                 "seed": args.seed,
                 "opr": opr_m5.state_dict(),
+                "tan_projector": tan_proj.state_dict(),
+                "manifold_projector_deadzone": man_cal,
                 "tan_projector_deadzone": tan_cal,
                 "learned_alpha_arc": float(opr_m5.current_alpha_arc().item()),
+                "learned_lambda_perp": float(lp_val.item()) if lp_val is not None else None,
             },
             model_ckpt,
         )
 
-    tan_rank_info = compute_projector_jacobian_and_local_dim(opr_m5.projector, qf_tr) if len(qf_tr) >= 128 else None
+    tan_rank_info = compute_projector_jacobian_and_local_dim(tan_proj, qf_tr) if len(qf_tr) >= 128 else None
     if tan_rank_info is not None:
         print(
             f"[L3] tan_projector eff_rank_p50={tan_rank_info['jacobian_eff_rank_gt05']['p50']:.1f} "
@@ -593,6 +628,7 @@ def main():
             "OPR_Scalar_OLS_SE20":   evaluate_l3_split_ar1("OPR_Scalar_OLS_SE20",   opr_scalar, q_sp, c_sp, b_sp, decode_canon, device, "scalar_ols3_se", "se2.0"),
             "OPR_M5_OLS_SE20":       evaluate_l3_split_ar1("OPR_M5_OLS_SE20",       opr_m5,     q_sp, c_sp, b_sp, decode_canon, device, "proj_ols3_se",   "se2.0"),
             "OPR_M5_OLS_SE25":       evaluate_l3_split_ar1("OPR_M5_OLS_SE25",       opr_m5,     q_sp, c_sp, b_sp, decode_canon, device, "proj_ols3_se",   "se2.5"),
+            "OPR_M5_AR1_SE15":       evaluate_l3_split_ar1("OPR_M5_AR1_SE15",       opr_m5,     q_sp, c_sp, b_sp, decode_canon, device, "proj_ar1_se",    "se1.5"),
             "OPR_M5_AR1_SE20":       evaluate_l3_split_ar1("OPR_M5_AR1_SE20",       opr_m5,     q_sp, c_sp, b_sp, decode_canon, device, "proj_ar1_se",    "se2.0"),
             "OPR_M5_AR1_Garrote15":  evaluate_l3_split_ar1("OPR_M5_AR1_Garrote15",  opr_m5,     q_sp, c_sp, b_sp, decode_canon, device, "proj_ar1_se",    "garrote1.5"),
             "OPR_M5_AR1_Garrote20":  evaluate_l3_split_ar1("OPR_M5_AR1_Garrote20",  opr_m5,     q_sp, c_sp, b_sp, decode_canon, device, "proj_ar1_se",    "garrote2.0"),
@@ -617,10 +653,13 @@ def main():
             flush=True,
         )
 
+    lp_final = opr_m5.current_lambda_perp()
     out_summary = {
-        "suite": "L3_AnisotropicCartPole_Baumgarte_M5v3_AR1Gate_Seed0",
+        "suite": "L3_AnisotropicCartPole_BaumgarteLambda_M5v3_AR1Gate_Seed0",
         "seed": args.seed,
         "learned_alpha_arc": float(opr_m5.current_alpha_arc().item()),
+        "learned_lambda_perp": float(lp_final.item()) if lp_final is not None else None,
+        "manifold_projector_deadzone": man_cal,
         "tan_projector_deadzone": tan_cal,
         "tan_projector_rank": tan_rank_info,
         "include_test": bool(args.include_test),
