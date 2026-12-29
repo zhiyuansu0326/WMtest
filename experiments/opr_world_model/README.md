@@ -133,7 +133,29 @@
 
 ---
 
-## 三、本地快速核验
+## 三、分支升级与实验进度（`feat/ar1-soft-gate-baumgarte`，2026-12-27–29）
+
+### 3.1 改动摘要
+1. **核心模型（[`opr_models.py`](opr_models.py)）**：
+   - 将极简滤切向速度级 Baumgarte 端口合入 `OPRPredictor`（`enable_baumgarte`，默认关闭以保持旧 checkpoint `strict=True` 兼容）：支持 1-DOF `baumgarte_1p`（1 个可学习 $\alpha_{\text{arc}}$）与 2-DOF 连续时间 $O(h)$ 指数松弛 `baumgarte_lambda`（$\beta_h = 1 - e^{-\frac{h}{2}\lambda_\perp}$），均满足 `kappa=0`、无死区、`diss_perp === 0`。
+   - 为 `estimate_riemannian_history_damping` 增加 AR(1) 残差一阶自相关 SE 修正（`ar1_se=True`），并新增 `gate_damping_soft` / `gate_damping_garrote` 与统一分发 `apply_damping_gate`。
+2. **双精度核验（[`test_opr_properties.py`](test_opr_properties.py) $\to$ [`opr_theorem_verification.json`](opr_theorem_verification.json)）**：补齐 Baumgarte 能量守恒（`~3–4e-16`）、折返点安全、$O(h)$ 小步长极限、AR(1) SE 尺度/动势能失配不变性（`1.9e-14`）及 Soft/Garrote 边界校验。
+3. **便携化与独立运行入口**：移除 `/home/weizhixin/ssd` 硬编码（优先使用仓库内 `experiments/damped_pendulum` 与 `OPR_DATA_ROOT`），新增：
+   - **L1（3 种子）**：[`run_l1_baumgarte_3seed.py`](run_l1_baumgarte_3seed.py) · [`colab_run_l1_baumgarte_3seed.ipynb`](colab_run_l1_baumgarte_3seed.ipynb)
+   - **L2（单种子纯阻尼）**：[`run_l2_puredamped_seed0.py`](run_l2_puredamped_seed0.py)（`baumgarte_1p` + 跨子窗口做功平坦损失 + `AR(1) Garrote`）
+   - **L3（单种子小车摆）**：[`run_l3_cartpole_seed0.py`](run_l3_cartpole_seed0.py)（`v2` 解耦 `w_jac=0` 无偏保流形投影器 + `baumgarte_lambda` 与 `w_jac=0.003` 秩-2 `M5-v3` 切向滤波 + `AR(1) SE/Garrote`）· [`colab_run_l2_l3_seed0.ipynb`](colab_run_l2_l3_seed0.ipynb)
+
+### 3.2 当前实测结果与进度（Colab L4 + Google Drive 落盘）
+
+| 实验 | 状态 | 同协议对比结果（均为无非有限兜底评测，全部 `0` NaN） | 下一步 |
+|---|---|---|---|
+| **L1 `baumgarte_1p` (`s0`)** | 🔄 `1/3` 完成 | `Val-Long b=0`: `0.1923 → 0.1766`；`Test-A`: `0.200 → 0.1853`（末 8s 对齐 `0.1125 → 0.0895`）；`Test-Multi`: `0.101 → 0.1001`（`b_RMSE: 0.019 → 0.0185`）；管内率 `in_tau`: `8.4% → 75.6%`，`0` 停转。门控对照证实纯 `Soft` 会偏低小阻尼档（已排除），`Garrote` 近无偏。 | 用已有 Stage-1 权重补跑 `seed=1, 2` Stage-2 |
+| **L2 纯阻尼 (`s0`, 零 `b=0` 视频)** | ✅ 已完成 | 复用合作者同编码器 `puredamped_only_seed_0`：`Test-A` 停转 `22 → 0`、MAE `0.4664 → 0.3548`（`-24%`）；`Test-Multi` 停转 `34 → 0`、全档 `0.2324 → 0.1908`（`AR(1) Garrote 1.0`, `b=0.05: 0.5349 → 0.4233`）或 `0.1706`（`OLS SE 1.0`, `b=0.05: 0.5349 → 0.3066`, `b_RMSE: 0.0724 → 0.0653`）；`in_tau = 84.7%–87.6%`。 | 单种子验证已收官 |
+| **L3 小车摆 (`s0`)** | 🔄 `v1` 完成，`v2` 待跑 | 复用合作者同编码器 `seed_0`：`v1`（共用 `w_jac=0.003` + 硬 `baumgarte_1p`）将 `test_48grp` `px_ret` 提至 `0.994`、`damped_late` 降 35%（`0.0302 → 0.0195`），但因 2-DOF 各向异性奇异值在 150 次硬投影下产生摆→车能量泵浦，导致 `b=0` 退化（`0.0963 → 0.1701`）。`v2` 已改为解耦 `w_jac=0` 投影器 + 连续时间 `baumgarte_lambda` + `--train-gate se1.5` 并通过本地冒烟与重载校验。 | 在 GPU 上运行 `L3 v2` 获取最终对照表 |
+
+---
+
+## 四、本地快速核验
 
 ```bash
 python3 experiments/opr_world_model/test_opr_properties.py

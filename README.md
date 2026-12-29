@@ -2,6 +2,25 @@
 
 整理二维耗散模型与 **LeHami、LeWM、H-JEPA** 的训练代码、配置、验证结果及演示。保留官方核心代码的来源与许可证；原始实验文件按目录归档，新增文档提供阅读和运行入口。
 
+## 分支升级与当前进度（`feat/ar1-soft-gate-baumgarte`，2026-12-29）
+
+### 核心改动
+1. **极简速度级 Baumgarte 端口合入主类**（[`opr_models.py`](experiments/opr_world_model/opr_models.py)）：新增 `enable_baumgarte`，用滤切向法向残差 $r_\perp=(I-DA)(q-A(q))$ 做保动能速度拉回（`kappa=0`、无死区、`diss_perp === 0`，默认关闭以 100% 兼容旧权重）。同时提供 1-DOF `baumgarte_1p` 与 2-DOF 连续时间 $O(h)$ 指数松弛 `baumgarte_lambda`。
+2. **AR(1) 残差自相关 SE 修正 + Garrote 门控**（[`opr_models.py`](experiments/opr_world_model/opr_models.py)）：在三参数阻尼估计中增加一阶自相关膨胀因子 $\sqrt{(1+\rho_1)/(1-\rho_1)}$（`ar1_se=True`）及 `soft` / `garrote` 门控（L1 实测已排除有偏纯 `soft`，推荐 `AR(1) SE` / `Garrote`）。
+3. **L2 跨子窗口做功平坦 + L3 投影器解耦**：L2 在纯阻尼轨迹上交叉配对前后段 $\gamma$ 消除保守核漏能；L3 将无偏保流形投影器（`w_jac=0` + `baumgarte_lambda`）与 `M5-v3` 秩-2 滤波投影器（`w_jac=0.003`）解耦，消除 2-DOF 跨模态能量泵浦。
+4. **便携化与 Colab 一键复现**：移除 `/home/weizhixin/ssd` 硬编码，新增可断点续训的 [`run_l1_baumgarte_3seed.py`](experiments/opr_world_model/run_l1_baumgarte_3seed.py)、[`run_l2_puredamped_seed0.py`](experiments/opr_world_model/run_l2_puredamped_seed0.py)、[`run_l3_cartpole_seed0.py`](experiments/opr_world_model/run_l3_cartpole_seed0.py) 及两份自动加载 Stage-1 权重的 Colab Notebook。
+
+### 实验进度一览
+
+| 项目 | 状态 | 关键实测结果 / 备注 |
+|---|---|---|
+| **双精度数学单测** | ✅ 已通过 | [`test_opr_properties.py`](experiments/opr_world_model/test_opr_properties.py)：Baumgarte 动能守恒 `~3–4e-16`、$O(h)$ 连续极限、AR(1) 尺度不变 `1.9e-14` |
+| **L1 阻尼摆（3 种子）** | 🔄 `1/3` 完成 | `seed=0` 全面优于旧版 `jacobian_proj`：`Test-A` `0.200→0.1853`、管内率 `8.4%→75.6%`、`0` 停转；待补跑 `seed=1, 2` Stage-2 |
+| **L2 纯阻尼（单种子，零 `b=0` 视频）** | ✅ 已完成 | 同编码器 `seed=0` 全面大胜：停转 `Test-A 22→0`、`Test-Multi 34→0`；`Test-A` `0.4664→0.3548`（-24%）；`Test-Multi` `0.2324→0.1908`（`AR(1) Garrote 1.0`）/ `0.1706`（`OLS SE 1.0`），`b=0.05` 大降 21%–58% |
+| **L3 局部摩擦小车摆（单种子）** | 🔄 `v1` 完成，`v2` 待跑 | `v1` 将 `px_ret` 提至 `0.994`、`damped_late` 降 35%（`0.0302→0.0195`），但暴露了共用 `w_jac=0.003` 导致 `b=0` 退化；`v2`（解耦 `w_jac=0` + `baumgarte_lambda` + `AR(1) SE 1.5`）已推送并通过本地冒烟，待 GPU 实跑 |
+
+> 详细对比与运行入口见 [`experiments/opr_world_model/README.md`](experiments/opr_world_model/README.md)。
+
 ## 最新研究结论
 
 1. **正交端口黎曼世界模型（`OPR-WM`，2026-12）**：在无物理坐标标签、无阻尼标签、无图像解码器的 32 维视觉潜空间（`L3` 小车摆为 24 维）中，由非可分离特征伸缩度规哈密顿核、横向保范速度稳定端口（保留门控小步转向 `conserve_e` 与无门控雅可比切向投影 `jacobian_proj` 两套可选路径）及 17 个内点上的三参数能量回归阻尼账本（`M1` + `2.0 * SE` 阈值门控）组成。多随机种子与结构消融实测结果如下：
