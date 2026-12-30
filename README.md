@@ -2,22 +2,22 @@
 
 整理二维耗散模型与 **LeHami、LeWM、H-JEPA** 的训练代码、配置、验证结果及演示。保留官方核心代码的来源与许可证；原始实验文件按目录归档，新增文档提供阅读和运行入口。
 
-## 分支升级与当前进度（`feat/ar1-soft-gate-baumgarte`，2026-12-29）
+## 分支升级与当前进度（`feat/ar1-soft-gate-baumgarte`，2026-12-30 全部补跑完成）
 
 ### 核心改动
 1. **极简速度级 Baumgarte 端口合入主类**（[`opr_models.py`](experiments/opr_world_model/opr_models.py)）：新增 `enable_baumgarte`，用滤切向法向残差 $r_\perp=(I-DA)(q-A(q))$ 做保动能速度拉回（`kappa=0`、无死区、`diss_perp === 0`，默认关闭以 100% 兼容旧权重）。同时提供 1-DOF `baumgarte_1p` 与 2-DOF 连续时间 $O(h)$ 指数松弛 `baumgarte_lambda`。
-2. **AR(1) 残差自相关 SE 修正 + Garrote 门控**（[`opr_models.py`](experiments/opr_world_model/opr_models.py)）：在三参数阻尼估计中增加一阶自相关膨胀因子 $\sqrt{(1+\rho_1)/(1-\rho_1)}$（`ar1_se=True`）及 `soft` / `garrote` 门控（L1 实测已排除有偏纯 `soft`，推荐 `AR(1) SE` / `Garrote`）。
+2. **AR(1) 残差自相关 SE 修正 + Garrote 门控**（[`opr_models.py`](experiments/opr_world_model/opr_models.py)）：在三参数阻尼估计中增加一阶自相关膨胀因子 $\sqrt{(1+\rho_1)/(1-\rho_1)}$（`ar1_se=True`）及 `soft` / `garrote` 门控（3 种子 L1 实测确认纯 `soft` 会拉低非零阻尼档，推荐 `AR(1) SE` / `Garrote`）。
 3. **L2 跨子窗口做功平坦 + L3 投影器解耦**：L2 在纯阻尼轨迹上交叉配对前后段 $\gamma$ 消除保守核漏能；L3 将无偏保流形投影器（`w_jac=0` + `baumgarte_lambda`）与 `M5-v3` 秩-2 滤波投影器（`w_jac=0.003`）解耦，消除 2-DOF 跨模态能量泵浦。
 4. **便携化与 Colab 一键复现**：移除 `/home/weizhixin/ssd` 硬编码，新增可断点续训的 [`run_l1_baumgarte_3seed.py`](experiments/opr_world_model/run_l1_baumgarte_3seed.py)、[`run_l2_puredamped_seed0.py`](experiments/opr_world_model/run_l2_puredamped_seed0.py)、[`run_l3_cartpole_seed0.py`](experiments/opr_world_model/run_l3_cartpole_seed0.py) 及两份自动加载 Stage-1 权重的 Colab Notebook。
 
-### 实验进度一览
+### 实验进度一览（L40 GPU 实测已全量归档至 [`server_received/results/exp_ar1_baumgarte_20261229/`](experiments/opr_world_model/server_received/results/exp_ar1_baumgarte_20261229/)）
 
 | 项目 | 状态 | 关键实测结果 / 备注 |
 |---|---|---|
-| **双精度数学单测** | ✅ 已通过 | [`test_opr_properties.py`](experiments/opr_world_model/test_opr_properties.py)：Baumgarte 动能守恒 `~3–4e-16`、$O(h)$ 连续极限、AR(1) 尺度不变 `1.9e-14` |
-| **L1 阻尼摆（3 种子）** | 🔄 `1/3` 完成 | `seed=0` 全面优于旧版 `jacobian_proj`：`Test-A` `0.200→0.1853`、管内率 `8.4%→75.6%`、`0` 停转；待补跑 `seed=1, 2` Stage-2 |
-| **L2 纯阻尼（单种子，零 `b=0` 视频）** | ✅ 已完成 | 同编码器 `seed=0` 全面大胜：停转 `Test-A 22→0`、`Test-Multi 34→0`；`Test-A` `0.4664→0.3548`（-24%）；`Test-Multi` `0.2324→0.1908`（`AR(1) Garrote 1.0`）/ `0.1706`（`OLS SE 1.0`），`b=0.05` 大降 21%–58% |
-| **L3 局部摩擦小车摆（单种子）** | 🔄 `v1` 完成，`v2` 待跑 | `v1` 将 `px_ret` 提至 `0.994`、`damped_late` 降 35%（`0.0302→0.0195`），但暴露了共用 `w_jac=0.003` 导致 `b=0` 退化；`v2`（解耦 `w_jac=0` + `baumgarte_lambda` + `AR(1) SE 1.5`）已推送并通过本地冒烟，待 GPU 实跑 |
+| **双精度数学单测** | ✅ 已通过 | [`test_opr_properties.py`](experiments/opr_world_model/test_opr_properties.py)：Baumgarte 动能守恒 `~3–4e-16`、$O(h)$ 连续极限、AR(1) 尺度不变 `~1e-14` |
+| **L1 阻尼摆（3 种子）** | ✅ `3/3` 完成 | [`summary_l1_baumgarte_1p_3seed_master.json`](experiments/opr_world_model/server_received/results/exp_ar1_baumgarte_20261229/l1_baumgarte_ar1_3seed/summary_l1_baumgarte_1p_3seed_master.json)：$\alpha_{\text{arc}}=1.065\pm 0.077$，3 种子全部 `0` 停转、`0` NaN，管内率 `8.4%→74.8%`；`Val-Long` 全档 3 种子均值 `0.0897`（`OLS SE 2.0`）/ `0.0909`（`AR(1) Garrote 1.5`，`b=0`: `0.1764`），`Test-A / Test-Single / Test-Multi` 为 `0.1905 / 0.0739 / 0.0972`（`Test-A` 逐种子 `0.1659 / 0.2354 / 0.1702`） |
+| **L2 纯阻尼（单种子，零 `b=0` 视频）** | ✅ 已完成 | [`summary_l2_baumgarte_xflat_s0.json`](experiments/opr_world_model/server_received/results/exp_ar1_baumgarte_20261229/l2_baumgarte_xflat_s0/summary_l2_baumgarte_xflat_s0.json)：同编码器 `seed=0` 停转 `Test-A 22→0`、`Test-Multi 34→0`，管内率 `85.6%–88.3%`；`Val-Long` 全档 `0.1288`（`OLS SE 1.0`）/ `0.1546`（`AR(1) Garrote 1.0`），`Test-A` `0.4664→0.3681–0.3846`（-18%–21%），`Test-Multi` `0.2324→0.1711`（`OLS SE 1.0`, `b=0.05`: `0.535→0.305`）/ `0.1943`（`AR(1) Garrote 1.0`） |
+| **L3 局部摩擦小车摆（单种子 `v2`）** | ✅ `v2` 已完成 | [`summary_l3_baumgarte_m5v3_ar1_s0.json`](experiments/opr_world_model/server_received/results/exp_ar1_baumgarte_20261229/l3_baumgarte_lambda_v2_s0/summary_l3_baumgarte_m5v3_ar1_s0.json)：解耦 `w_jac=0` 投影器 + `baumgarte_lambda`（$\alpha_{\text{arc}}=0.313,\lambda_\perp=4.435$）消除 `v1` 的 `b=0` 退化（保守核 `test_48grp b=0` 恢复至 `0.0960`）；`AR(1) Garrote 1.5` 在 `test_48grp` 得 `all_x_mae=0.00878`、`px_ret=0.9837`、`all_phi=0.0680`、`b=0 phi=0.1095`、`damped_late=0.0276`（`Garrote 2.0` 误报率降至 `10.4%`、`b=0 phi=0.1049`），四档摩擦全部严格单调，$\hat B$ 距 2D 切平面 `6.0°`、距 $e_x$ `87.6°` |
 
 > 详细对比与运行入口见 [`experiments/opr_world_model/README.md`](experiments/opr_world_model/README.md)。
 

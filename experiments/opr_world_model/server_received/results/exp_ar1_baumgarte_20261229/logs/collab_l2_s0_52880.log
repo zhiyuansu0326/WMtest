@@ -1,0 +1,21 @@
+NVIDIA L40 2.8.0+cu126
+[L2] device=cuda seed=0 w_flat=2.0 w_xflat=1.5 include_test=True
+[L2-Stage1][s=0] Using completed checkpoint (20000 steps): /home/weizhixin/ssd/opr_wm_20261202/long_runs/l2_parity_tier2_20k/puredamped_only_seed_0/parity_latest.pt
+[L2-Stage2][s=0] Fitted projector (w_jac=0.0, b>0 only): {'tau_r': 0.032063559629023075, 'tau_v': 0.0901609193533659}
+[L2-Stage2][s=0] step 100/800 H=24 loss=0.17332 stdE/K=0.1395 xflat=0.03359 |g1-g2|=0.0319 alpha=1.2706 t=556.7s
+[L2-Stage2][s=0] step 200/800 H=24 loss=0.15635 stdE/K=0.1495 xflat=0.02683 |g1-g2|=0.0287 alpha=1.5257 t=1108.3s
+[L2-Stage2][s=0] step 300/800 H=24 loss=0.15859 stdE/K=0.1496 xflat=0.02299 |g1-g2|=0.0223 alpha=1.6249 t=1667.1s
+[L2-Stage2][s=0] step 400/800 H=36 loss=0.19678 stdE/K=0.1600 xflat=0.02709 |g1-g2|=0.0275 alpha=1.5958 t=2407.6s
+[L2-Stage2][s=0] step 500/800 H=36 loss=0.15361 stdE/K=0.1572 xflat=0.02804 |g1-g2|=0.0267 alpha=1.6214 t=3166.2s
+[L2-Stage2][s=0] step 600/800 H=36 loss=0.28430 stdE/K=0.1723 xflat=0.02696 |g1-g2|=0.0230 alpha=1.6258 t=3894.8s
+[L2-Stage2][s=0] step 700/800 H=48 loss=0.24988 stdE/K=0.1531 xflat=0.02724 |g1-g2|=0.0248 alpha=1.6447 t=4729.8s
+[L2-Stage2][s=0] step 800/800 H=48 loss=0.19937 stdE/K=0.1420 xflat=0.03047 |g1-g2|=0.0267 alpha=1.6458 t=5636.6s
+  [L2 s=0] CentKFit_OLS_SE20        | Val(H=320) all=0.1810 b0=0.3334 b05=0.5081 stops=0 b_RMSE=0.0380 rho1=0.00 in_tau=0.868212890625
+  [L2 s=0] CentKFit_OLS_SE10        | Val(H=320) all=0.1288 b0=0.3361 b05=0.2165 stops=0 b_RMSE=0.0326 rho1=0.00 in_tau=0.88349609375
+  [L2 s=0] CentKFit_AR1_SE15        | Val(H=320) all=0.1543 b0=0.3350 b05=0.3684 stops=0 b_RMSE=0.0353 rho1=0.00 in_tau=0.8728515625
+  [L2 s=0] CentKFit_AR1_SE20        | Val(H=320) all=0.1843 b0=0.3334 b05=0.5248 stops=0 b_RMSE=0.0397 rho1=0.00 in_tau=0.868212890625
+  [L2 s=0] CentKFit_AR1_Garrote10   | Val(H=320) all=0.1546 b0=0.3331 b05=0.3748 stops=0 b_RMSE=0.0343 rho1=0.00 in_tau=0.878662109375
+  [L2 s=0] CentKFit_AR1_Garrote15   | Val(H=320) all=0.1973 b0=0.3338 b05=0.5793 stops=0 b_RMSE=0.0394 rho1=0.00 in_tau=0.870263671875
+  [L2 s=0] CentF18_AR1_Garrote10    | Val(H=320) all=0.1923 b0=0.5031 b05=0.4133 stops=0 b_RMSE=0.0343 rho1=0.00 in_tau=0.8697265625
+
+[L2 DONE] Saved summary -> /home/weizhixin/ssd/opr_wm_20261202/results/collab_ar1_baumgarte_20261229/l2_baumgarte_xflat_s0/summary_l2_baumgarte_xflat_s0.json

@@ -1,0 +1,38 @@
+NVIDIA L40 2.8.0+cu126
+[L3] device=cuda seed=0 w_jac=0.003 n_tan_iters=3 baumgarte_lambda=2.0 train_gate=AR1+se1.5 include_test=True
+[L3-Stage1][s=0] Using completed Stage-1 checkpoint (15000 steps): /home/weizhixin/ssd/opr_wm_20261202/long_runs/l3_anisotropic_cartpole_15k/seed_0/stage1_latest.pt
+[L3] Fitted unbiased manifold projector (w_jac=0.0): {'tau_r': 0.27779281288385393, 'tau_v': 3.823047065734863}
+[L3-Backbone][s=0] step 400/1600 H=16 loss=0.01181 stdH/K=0.0219 alpha=0.4888 lam_perp=3.4126
+[L3-Backbone][s=0] step 800/1600 H=16 loss=0.00895 stdH/K=0.0180 alpha=0.4674 lam_perp=4.0033
+[L3-Backbone][s=0] step 1200/1600 H=26 loss=0.00759 stdH/K=0.0172 alpha=0.3099 lam_perp=4.3648
+[L3-Backbone][s=0] step 1600/1600 H=26 loss=0.00701 stdH/K=0.0180 alpha=0.3132 lam_perp=4.4349
+[L3] Fitted rank-regularized tangent filter (w_jac=0.003): {'tau_r': 0.3309619307518005, 'tau_v': 4.589300918579101}
+[L3-Port][s=0] step 500/2000 H=20 loss=0.01975 (traj=0.01578 align=0.0199) nz=48.4% pos_gam_med=1.829
+[L3-Port][s=0] step 1000/2000 H=36 loss=0.01475 (traj=0.01154 align=0.0161) nz=54.7% pos_gam_med=1.711
+[L3-Port][s=0] step 1500/2000 H=54 loss=0.01946 (traj=0.01659 align=0.0143) nz=50.0% pos_gam_med=1.412
+[L3-Port][s=0] step 2000/2000 H=54 loss=0.02002 (traj=0.01729 align=0.0137) nz=53.1% pos_gam_med=1.749
+[L3] tan_projector eff_rank_p50=2.0 local_pca_p50=2.0
+
+================ [L3 val_32grp SUMMARY (seed=0)] ================
+  OPR_Conservative       | b0_phi=0.12026280220522734 (FP=0.0%) | damped_late=0.14748166037406304 | all_phi=0.14378411690787887 | x=0.014674387868013443 px_ret=0.9901427732334127 | rho1=0.00 infl=1.00 | mono=False nf=0
+  OPR_Scalar_OLS_SE20    | b0_phi=0.12685677724253458 (FP=15.6%) | damped_late=0.04674052513355721 | all_phi=0.08419262464723488 | x=0.06464513155320595 px_ret=0.7754616071034972 | rho1=0.27 infl=1.32 | mono=False nf=0
+  OPR_M5_OLS_SE20        | b0_phi=0.13332444220743753 (FP=15.6%) | damped_late=0.025911479242417067 | all_phi=0.0743330255892757 | x=0.009311795273879831 px_ret=0.9860423249910442 | rho1=0.17 infl=1.19 | mono=True nf=0
+  OPR_M5_OLS_SE25        | b0_phi=0.13258449042540968 (FP=12.5%) | damped_late=0.02914847205974029 | all_phi=0.0757616814996227 | x=0.009398701929311125 px_ret=0.9865448361617092 | rho1=0.17 infl=1.19 | mono=True nf=0
+  OPR_M5_AR1_SE15        | b0_phi=0.13425958136009275 (FP=18.8%) | damped_late=0.030146235549137243 | all_phi=0.07755192939815343 | x=0.009552275296641113 px_ret=0.9851255681191337 | rho1=0.17 infl=1.19 | mono=True nf=0
+  OPR_M5_AR1_SE20        | b0_phi=0.12955827579294807 (FP=12.5%) | damped_late=0.04591486934240125 | all_phi=0.08483573571552307 | x=0.010142402203025565 px_ret=0.9831434824445043 | rho1=0.17 infl=1.19 | mono=True nf=0
+  OPR_M5_AR1_Garrote15   | b0_phi=0.1278430344529612 (FP=18.8%) | damped_late=0.03556872266454422 | all_phi=0.0787192684546109 | x=0.009704142880581506 px_ret=0.9851919615814315 | rho1=0.17 infl=1.19 | mono=True nf=0
+  OPR_M5_AR1_Garrote20   | b0_phi=0.1252249742849096 (FP=12.5%) | damped_late=0.04729592587789213 | all_phi=0.08356805945830201 | x=0.01010613527294199 px_ret=0.9828897500390473 | rho1=0.17 infl=1.19 | mono=True nf=0
+  B_hat angles: to_2D=6.2deg | vs_e_theta_perp=6.9deg | vs_e_x=87.6deg
+
+================ [L3 test_48grp SUMMARY (seed=0)] ================
+  OPR_Conservative       | b0_phi=0.0959657537699066 (FP=0.0%) | damped_late=0.117311036114066 | all_phi=0.11834828642502243 | x=0.012755526956561737 px_ret=0.9958875890001222 | rho1=0.00 infl=1.00 | mono=False nf=0
+  OPR_Scalar_OLS_SE20    | b0_phi=0.11841158155710739 (FP=16.7%) | damped_late=0.037298585061981554 | all_phi=0.07480880055917276 | x=0.06865374132950204 px_ret=0.8067937094627131 | rho1=0.21 infl=1.24 | mono=False nf=0
+  OPR_M5_OLS_SE20        | b0_phi=0.11306514189237792 (FP=12.5%) | damped_late=0.02535066275927057 | all_phi=0.06815078317843204 | x=0.008834137501086964 px_ret=0.9828006803536171 | rho1=0.12 infl=1.13 | mono=True nf=0
+  OPR_M5_OLS_SE25        | b0_phi=0.11163877295444213 (FP=8.3%) | damped_late=0.02694658240393702 | all_phi=0.06839012022569099 | x=0.008880488805432133 px_ret=0.9830253578436255 | rho1=0.12 infl=1.13 | mono=True nf=0
+  OPR_M5_AR1_SE15        | b0_phi=0.11306514189237792 (FP=12.5%) | damped_late=0.027197030923741917 | all_phi=0.07024611651212583 | x=0.00895086017638231 px_ret=0.982655176084924 | rho1=0.12 infl=1.13 | mono=True nf=0
+  OPR_M5_AR1_SE20        | b0_phi=0.10714339263439523 (FP=10.4%) | damped_late=0.0342228064861743 | all_phi=0.07141041334502786 | x=0.009071706239166966 px_ret=0.9823653757695239 | rho1=0.12 infl=1.13 | mono=True nf=0
+  OPR_M5_AR1_Garrote15   | b0_phi=0.10953943561774594 (FP=12.5%) | damped_late=0.027639732905744955 | all_phi=0.06801599758068431 | x=0.008783478275667427 px_ret=0.983664317418127 | rho1=0.12 infl=1.13 | mono=True nf=0
+  OPR_M5_AR1_Garrote20   | b0_phi=0.10488083811279846 (FP=10.4%) | damped_late=0.03389113632185723 | all_phi=0.06932513598800816 | x=0.008925394639345136 px_ret=0.9823811025002323 | rho1=0.12 infl=1.13 | mono=True nf=0
+  B_hat angles: to_2D=6.0deg | vs_e_theta_perp=6.8deg | vs_e_x=87.6deg
+
+[L3 DONE] Saved summary -> /home/weizhixin/ssd/opr_wm_20261202/results/collab_ar1_baumgarte_20261229/l3_baumgarte_lambda_v2_s0/summary_l3_baumgarte_m5v3_ar1_s0.json

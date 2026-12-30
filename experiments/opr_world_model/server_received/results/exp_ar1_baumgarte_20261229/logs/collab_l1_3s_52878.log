@@ -1,0 +1,55 @@
+NVIDIA L40 2.8.0+cu126
+[Run] device=cuda mode=baumgarte_1p seeds=[0, 1, 2] include_test=True
+[Stage1][s=0] Using completed Stage-1 checkpoint (20000 steps): /home/weizhixin/ssd/opr_wm_20261202/long_runs/l1_dpbench_staged_20k/seed_0/stage1_latest.pt
+[Stage2][s=0] Fitted projector (w_jac=0, dae_steps=3500): {'tau_r': 0.033162806648761034, 'tau_v': 0.09245379827916622}
+[Stage2][baumgarte_1p][s=0] step 100/800 H=24 loss=0.05413 stdH/K=0.0566 alpha=0.8690 t=335.1s
+[Stage2][baumgarte_1p][s=0] step 200/800 H=24 loss=0.05365 stdH/K=0.0644 alpha=0.8850 t=669.7s
+[Stage2][baumgarte_1p][s=0] step 300/800 H=24 loss=0.06809 stdH/K=0.0529 alpha=0.9111 t=1005.0s
+[Stage2][baumgarte_1p][s=0] step 400/800 H=44 loss=0.07811 stdH/K=0.0470 alpha=0.9316 t=1575.3s
+[Stage2][baumgarte_1p][s=0] step 500/800 H=44 loss=0.03726 stdH/K=0.0460 alpha=0.9479 t=2205.8s
+[Stage2][baumgarte_1p][s=0] step 600/800 H=44 loss=0.02729 stdH/K=0.0432 alpha=0.9532 t=2836.5s
+[Stage2][baumgarte_1p][s=0] step 700/800 H=76 loss=0.04784 stdH/K=0.0392 alpha=0.9570 t=3817.1s
+[Stage2][baumgarte_1p][s=0] step 800/800 H=76 loss=0.02000 stdH/K=0.0384 alpha=0.9576 t=4961.7s
+  [s=0] CentF18_Cons             | Val(H=320) all=0.5125 b0=0.2151 stops=0 b_RMSE=0.4659 rho1=0.00 in_tau=0.7673828125
+  [s=0] CentKFit_OLS_SE20        | Val(H=320) all=0.0872 b0=0.1480 stops=0 b_RMSE=0.0177 rho1=0.00 in_tau=0.769189453125
+  [s=0] CentKFit_AR1_SE15        | Val(H=320) all=0.0872 b0=0.1480 stops=0 b_RMSE=0.0177 rho1=0.00 in_tau=0.769189453125
+  [s=0] CentKFit_AR1_Soft10      | Val(H=320) all=0.0976 b0=0.1479 stops=0 b_RMSE=0.0239 rho1=0.00 in_tau=0.76923828125
+  [s=0] CentKFit_AR1_Garrote15   | Val(H=320) all=0.0888 b0=0.1480 stops=0 b_RMSE=0.0180 rho1=0.00 in_tau=0.769189453125
+  [s=0] CentF18_OLS_SE20         | Val(H=320) all=0.1015 b0=0.2151 stops=0 b_RMSE=0.0177 rho1=0.00 in_tau=0.7673828125
+  [s=0] CentF18_AR1_Garrote15    | Val(H=320) all=0.1033 b0=0.2151 stops=0 b_RMSE=0.0180 rho1=0.00 in_tau=0.7673828125
+[Stage1][s=1] Using completed Stage-1 checkpoint (20000 steps): /home/weizhixin/ssd/opr_wm_20261202/long_runs/l1_dpbench_staged_20k/seed_1/stage1_latest.pt
+[Stage2][s=1] Fitted projector (w_jac=0, dae_steps=3500): {'tau_r': 0.03202273743227124, 'tau_v': 0.07701225113123655}
+[Stage2][baumgarte_1p][s=1] step 100/800 H=24 loss=0.04287 stdH/K=0.0660 alpha=0.9335 t=335.6s
+[Stage2][baumgarte_1p][s=1] step 200/800 H=24 loss=0.02003 stdH/K=0.0527 alpha=0.9548 t=672.0s
+[Stage2][baumgarte_1p][s=1] step 300/800 H=24 loss=0.03893 stdH/K=0.0331 alpha=1.0250 t=1009.8s
+[Stage2][baumgarte_1p][s=1] step 400/800 H=44 loss=0.05744 stdH/K=0.0323 alpha=1.0618 t=1580.2s
+[Stage2][baumgarte_1p][s=1] step 500/800 H=44 loss=0.01598 stdH/K=0.0382 alpha=1.0944 t=2209.0s
+[Stage2][baumgarte_1p][s=1] step 600/800 H=44 loss=0.02196 stdH/K=0.0293 alpha=1.1259 t=2837.7s
+[Stage2][baumgarte_1p][s=1] step 700/800 H=76 loss=0.05424 stdH/K=0.0343 alpha=1.1316 t=3759.1s
+[Stage2][baumgarte_1p][s=1] step 800/800 H=76 loss=0.01840 stdH/K=0.0325 alpha=1.1307 t=4874.9s
+  [s=1] CentF18_Cons             | Val(H=320) all=0.5100 b0=0.2029 stops=0 b_RMSE=0.4659 rho1=0.00 in_tau=0.865380859375
+  [s=1] CentKFit_OLS_SE20        | Val(H=320) all=0.0903 b0=0.1908 stops=0 b_RMSE=0.0140 rho1=0.00 in_tau=0.86669921875
+  [s=1] CentKFit_AR1_SE15        | Val(H=320) all=0.0903 b0=0.1908 stops=0 b_RMSE=0.0140 rho1=0.00 in_tau=0.86669921875
+  [s=1] CentKFit_AR1_Soft10      | Val(H=320) all=0.1027 b0=0.2016 stops=0 b_RMSE=0.0205 rho1=0.00 in_tau=0.867333984375
+  [s=1] CentKFit_AR1_Garrote15   | Val(H=320) all=0.0915 b0=0.1908 stops=0 b_RMSE=0.0144 rho1=0.00 in_tau=0.86669921875
+  [s=1] CentF18_OLS_SE20         | Val(H=320) all=0.0925 b0=0.2029 stops=0 b_RMSE=0.0140 rho1=0.00 in_tau=0.865380859375
+  [s=1] CentF18_AR1_Garrote15    | Val(H=320) all=0.0939 b0=0.2029 stops=0 b_RMSE=0.0144 rho1=0.00 in_tau=0.865380859375
+[Stage1][s=2] Using completed Stage-1 checkpoint (20000 steps): /home/weizhixin/ssd/opr_wm_20261202/long_runs/l1_dpbench_staged_20k/seed_2/stage1_latest.pt
+[Stage2][s=2] Fitted projector (w_jac=0, dae_steps=3500): {'tau_r': 0.022089199628680944, 'tau_v': 0.07352153304964304}
+[Stage2][baumgarte_1p][s=2] step 100/800 H=24 loss=0.08607 stdH/K=0.0467 alpha=0.8912 t=335.7s
+[Stage2][baumgarte_1p][s=2] step 200/800 H=24 loss=0.04939 stdH/K=0.0423 alpha=0.9361 t=673.3s
+[Stage2][baumgarte_1p][s=2] step 300/800 H=24 loss=0.02154 stdH/K=0.0373 alpha=0.9940 t=1010.4s
+[Stage2][baumgarte_1p][s=2] step 400/800 H=44 loss=0.03138 stdH/K=0.0335 alpha=1.0372 t=1577.9s
+[Stage2][baumgarte_1p][s=2] step 500/800 H=44 loss=0.04930 stdH/K=0.0279 alpha=1.0720 t=2203.4s
+[Stage2][baumgarte_1p][s=2] step 600/800 H=44 loss=0.02514 stdH/K=0.0385 alpha=1.0969 t=2832.0s
+[Stage2][baumgarte_1p][s=2] step 700/800 H=76 loss=0.02010 stdH/K=0.0298 alpha=1.1064 t=3770.9s
+[Stage2][baumgarte_1p][s=2] step 800/800 H=76 loss=0.06291 stdH/K=0.0294 alpha=1.1074 t=4882.1s
+  [s=2] CentF18_Cons             | Val(H=320) all=0.5038 b0=0.1760 stops=0 b_RMSE=0.4659 rho1=0.00 in_tau=0.610986328125
+  [s=2] CentKFit_OLS_SE20        | Val(H=320) all=0.0915 b0=0.1911 stops=0 b_RMSE=0.0125 rho1=0.00 in_tau=0.6068359375
+  [s=2] CentKFit_AR1_SE15        | Val(H=320) all=0.0953 b0=0.2143 stops=0 b_RMSE=0.0125 rho1=0.00 in_tau=0.608154296875
+  [s=2] CentKFit_AR1_Soft10      | Val(H=320) all=0.0993 b0=0.2065 stops=0 b_RMSE=0.0181 rho1=0.00 in_tau=0.608740234375
+  [s=2] CentKFit_AR1_Garrote15   | Val(H=320) all=0.0925 b0=0.1904 stops=0 b_RMSE=0.0127 rho1=0.00 in_tau=0.606591796875
+  [s=2] CentF18_OLS_SE20         | Val(H=320) all=0.0935 b0=0.2037 stops=0 b_RMSE=0.0125 rho1=0.00 in_tau=0.6078125
+  [s=2] CentF18_AR1_Garrote15    | Val(H=320) all=0.0945 b0=0.2041 stops=0 b_RMSE=0.0127 rho1=0.00 in_tau=0.60869140625
+
+[DONE] Saved master summary -> /home/weizhixin/ssd/opr_wm_20261202/results/collab_ar1_baumgarte_20261229/l1_baumgarte_ar1_3seed/summary_l1_baumgarte_1p_3seed_master.json
